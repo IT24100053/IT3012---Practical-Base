@@ -6,10 +6,25 @@ import tkinter as tk
 class VisualGridHuntGame:
     """A flexible Pacman-style grid environment with support for configurable opponents and larger scales."""
 
+    # Relative movement vectors used to compute "what's ahead" of the agent
+    _DIRECTION_VECTORS = {
+        'Up': (0, 1),
+        'Down': (0, -1),
+        'Left': (-1, 0),
+        'Right': (1, 0),
+    }
+
     def __init__(self, width=10, height=10, num_food=10, num_opponents=2, custom_walls=None):
         self.width = width
         self.height = height
         self.agent_pos = [0, 0]  # Starting position (x, y)
+
+        # Practical 02 - Step 1.1: the agent's current facing direction.
+        # Since actions are absolute (Up/Down/Left/Right) rather than
+        # turn_left/turn_right/move_forward, "facing" = direction of the
+        # agent's most recent action. This lets get_percept() report a
+        # relative "wall_ahead" the same way a turtle-style agent would.
+        self.facing = 'Up'
 
         if custom_walls is not None:
             self.walls = set(custom_walls)
@@ -35,32 +50,35 @@ class VisualGridHuntGame:
             if tuple(op_pos) != (0, 0) and tuple(op_pos) not in self.walls and tuple(op_pos) not in self.food_positions:
                 self.opponents.append(op_pos)
 
-        # Generate toxic traps
-        self.toxic_traps = set()
-
-        while len(self.toxic_traps) < 5:
-            tx = random.randint(0, self.width - 1)
-            ty = random.randint(0, self.height - 1)
-            trap_pos = (tx, ty)
-
-            if (
-                trap_pos != (0, 0)
-                and trap_pos not in self.walls
-                and trap_pos not in self.food_positions
-            ):
-                self.toxic_traps.add(trap_pos)
-
         self.score = 0
         self.steps = 0
         self.collision = False
 
     def get_percept(self) -> dict:
+        """
+        Practical 02 - Step 1.1: Setting the Trap (Partial Observability).
+
+        No longer returns the exact global coordinates (agent_pos) or the
+        opponents' global positions. Instead it only returns local,
+        relative booleans:
+          - 'wall_ahead': is the cell directly in front of the agent (in
+             its current facing direction) a wall or the grid edge?
+          - 'food_here':  is the agent currently standing on food?
+
+        This is what makes a SimpleReflexAgent fail: it cannot see
+        anything beyond the single adjacent cell, and it has no memory
+        of what it has already tried.
+        """
+        ax, ay = self.agent_pos
+        dx, dy = self._DIRECTION_VECTORS.get(self.facing, (0, 1))
+        ahead_x, ahead_y = ax + dx, ay + dy
+
+        out_of_bounds = not (0 <= ahead_x < self.width and 0 <= ahead_y < self.height)
+        wall_ahead = out_of_bounds or (ahead_x, ahead_y) in self.walls
+
         return {
-            'agent_pos': list(self.agent_pos),
-            'opponent_positions': [list(op) for op in self.opponents],
-            'smells_food': tuple(self.agent_pos) in self.food_positions,
-            'smells_toxin': tuple(self.agent_pos) in self.toxic_traps,
-            'hit_wall': tuple(self.agent_pos) in self.walls,
+            'wall_ahead': wall_ahead,
+            'food_here': tuple(self.agent_pos) in self.food_positions,
             'collision': self.collision,
             'score': self.score,
             'remaining_food': len(self.food_positions)
@@ -68,6 +86,11 @@ class VisualGridHuntGame:
 
     def execute_action(self, action: str):
         self.steps += 1
+
+        # Track facing direction for the next get_percept() call
+        if action in self._DIRECTION_VECTORS:
+            self.facing = action
+
         new_pos = list(self.agent_pos)
 
         if action == 'Up':
@@ -88,9 +111,6 @@ class VisualGridHuntGame:
         if tuple_pos in self.food_positions:
             self.food_positions.remove(tuple_pos)
             self.score += 20
-
-        if tuple_pos in self.toxic_traps:
-            self.score -= 15
 
         for op in self.opponents:
             move = random.choice(['Up', 'Down', 'Left', 'Right', 'Stay'])
@@ -114,12 +134,15 @@ class VisualGridHuntGame:
 class GridGameGUI:
     """Tkinter wrapper that dynamically scales cell sizes to keep larger grids on screen."""
 
-    def __init__(self, root, width=10, height=10, num_food=12, num_opponents=2, walls=None):
+    def __init__(self, root, width=10, height=10, num_food=12, num_opponents=2, walls=None, agent=None):
         self.root = root
         self.root.title("IT3012 - Scalable Multi-Agent Grid Hunt")
 
         self.env = VisualGridHuntGame(width=width, height=height, num_food=num_food, num_opponents=num_opponents,
                                       custom_walls=walls)
+        # The agent program driving the simulation (SimpleReflexAgent /
+        # ModelBasedAgent). Falls back to random movement if none given.
+        self.agent = agent
 
         # Dynamically calculate cell size so the total canvas fits nicely within a 600x600 window ceiling
         max_canvas_dim = 600
@@ -165,13 +188,6 @@ class GridGameGUI:
             self.canvas.create_oval(x1, y1, x1 + self.cell_size * 0.5, y1 + self.cell_size * 0.5, fill="#f59e0b",
                                     outline="#d97706")
 
-        for tx, ty in self.env.toxic_traps:
-            offset = self.cell_size * 0.25
-            x1 = tx * self.cell_size + offset
-            y1 = (self.env.height - 1 - ty) * self.cell_size + offset
-            self.canvas.create_rectangle(x1, y1, x1 + self.cell_size * 0.5, y1 + self.cell_size * 0.5, fill="purple"
-                                         )
-
         for ox, oy in self.env.opponents:
             offset = self.cell_size * 0.2
             x1 = ox * self.cell_size + offset
@@ -191,7 +207,11 @@ class GridGameGUI:
 
         def step():
             if not self.env.is_done():
-                action = random.choice(['Up', 'Down', 'Left', 'Right'])
+                percept = self.env.get_percept()
+                if self.agent is not None:
+                    action = self.agent.sense_and_act(percept)
+                else:
+                    action = random.choice(['Up', 'Down', 'Left', 'Right'])
                 self.env.execute_action(action)
 
                 self.draw_grid()
@@ -206,7 +226,9 @@ class GridGameGUI:
 
 
 if __name__ == "__main__":
+    from agent import ModelBasedAgent  # swap for SimpleReflexAgent to see it get stuck
+
     root = tk.Tk()
     # Try a larger grid size like 12x12 with 15 food and 3 opponents!
-    app = GridGameGUI(root, width=12, height=12, num_food=15, num_opponents=0)
+    app = GridGameGUI(root, width=12, height=12, num_food=15, num_opponents=0, agent=ModelBasedAgent())
     root.mainloop()
