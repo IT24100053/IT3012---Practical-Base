@@ -1,6 +1,15 @@
 # visual_grid_game.py
 import random
-import tkinter as tk
+
+try:
+    import tkinter as tk
+except ImportError:
+    # tkinter isn't available in every environment (e.g. headless test
+    # runners). VisualGridHuntGame itself doesn't need it - only
+    # GridGameGUI does - so we defer the hard failure until the GUI is
+    # actually used. On your own machine (Windows/macOS), tkinter ships
+    # with Python by default, so the GUI still works normally.
+    tk = None
 
 
 class VisualGridHuntGame:
@@ -57,17 +66,26 @@ class VisualGridHuntGame:
     def get_percept(self) -> dict:
         """
         Practical 02 - Step 1.1: Setting the Trap (Partial Observability).
+        Practical 03 - Step 1.1: Exposing the World Model.
 
-        No longer returns the exact global coordinates (agent_pos) or the
-        opponents' global positions. Instead it only returns local,
-        relative booleans:
+        Reflex agents (SimpleReflexAgent / ModelBasedAgent) only need the
+        local, relative booleans below - that's what made partial
+        observability interesting to study in Practical 02:
           - 'wall_ahead': is the cell directly in front of the agent (in
              its current facing direction) a wall or the grid edge?
           - 'food_here':  is the agent currently standing on food?
 
-        This is what makes a SimpleReflexAgent fail: it cannot see
-        anything beyond the single adjacent cell, and it has no memory
-        of what it has already tried.
+        A Goal-Based/Planning agent (SearchAgent, Practical 03) instead
+        needs the FULL state space to run BFS/DFS/UCS and form a complete
+        plan before acting, so we also expose:
+          - 'agent_pos':  the agent's current (x, y) - a search algorithm
+             needs a start node to search from.
+          - 'grid_size':  (width, height) of the grid.
+          - 'walls':      list of all wall coordinates.
+          - 'all_food':   list of all remaining food coordinates.
+
+        Reflex agents simply ignore these extra keys since they only read
+        'wall_ahead' / 'food_here' from the dict.
         """
         ax, ay = self.agent_pos
         dx, dy = self._DIRECTION_VECTORS.get(self.facing, (0, 1))
@@ -81,7 +99,13 @@ class VisualGridHuntGame:
             'food_here': tuple(self.agent_pos) in self.food_positions,
             'collision': self.collision,
             'score': self.score,
-            'remaining_food': len(self.food_positions)
+            'remaining_food': len(self.food_positions),
+
+            # Practical 03 - Step 1.1: full world model for search agents
+            'agent_pos': list(self.agent_pos),
+            'grid_size': (self.width, self.height),
+            'walls': list(self.walls),
+            'all_food': list(self.food_positions),
         }
 
     def execute_action(self, action: str):
@@ -135,6 +159,9 @@ class GridGameGUI:
     """Tkinter wrapper that dynamically scales cell sizes to keep larger grids on screen."""
 
     def __init__(self, root, width=10, height=10, num_food=12, num_opponents=2, walls=None, agent=None):
+        if tk is None:
+            raise ImportError("tkinter is required for GridGameGUI but is not installed in this environment.")
+
         self.root = root
         self.root.title("IT3012 - Scalable Multi-Agent Grid Hunt")
 
@@ -226,9 +253,9 @@ class GridGameGUI:
 
 
 if __name__ == "__main__":
-    from agent import ModelBasedAgent  # swap for SimpleReflexAgent to see it get stuck
+    from agent import SearchAgent  # swap for SimpleReflexAgent to see it get stuck
 
     root = tk.Tk()
     # Try a larger grid size like 12x12 with 15 food and 3 opponents!
-    app = GridGameGUI(root, width=12, height=12, num_food=15, num_opponents=0, agent=ModelBasedAgent())
+    app = GridGameGUI(root, width=12, height=12, num_food=15, num_opponents=0, agent=SearchAgent())
     root.mainloop()

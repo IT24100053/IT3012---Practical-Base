@@ -1,5 +1,6 @@
 # agent.py
 import random
+import heapq
 from collections import deque
 
 
@@ -124,10 +125,23 @@ class ModelBasedAgent:
 # ----------------------------------------------------------------------
 class SearchAgent:
     """
-    Given a static, fully observable grid (start, goal, walls, grid
-    size), performs offline planning via BFS: it searches all possible
-    paths level by level, guaranteeing the first path found to the goal
-    is the shortest one (optimal for unweighted grids).
+    Practical 03 - Goal-Based/Planning Agent.
+
+    Unlike the reflex agents (which react one step at a time), this agent
+    is given a full model of the world via the percept (grid_size, walls,
+    all_food, agent_pos) and forms a COMPLETE offline plan before taking
+    any physical action, using classical uninformed search:
+      - BFS (bfs_search): FIFO frontier -> explores shallowest nodes
+        first -> guarantees the shortest path in an unweighted grid.
+      - DFS (dfs_search): LIFO frontier -> explores deepest nodes first
+        -> finds *a* path, but not necessarily the shortest one.
+      - UCS (ucs_search): Priority queue ordered by path cost g(n) ->
+        guarantees the lowest-cost path (equivalent to BFS here, since
+        every step has uniform cost 1).
+
+    All three use a `reached`/`came_from` set to remember which states
+    have already been expanded, turning this from a Tree Search into a
+    Graph Search and preventing infinite loops.
     """
 
     ACTIONS = {
@@ -137,6 +151,13 @@ class SearchAgent:
         'Right': (1, 0),
     }
 
+    def __init__(self):
+        self.plan = []              # the current offline plan (list of actions)
+        self.active_algo = 'BFS'    # 'BFS' | 'DFS' | 'UCS'
+
+    # ------------------------------------------------------------------
+    # Step 1.2: Breadth-First Search (FIFO queue)
+    # ------------------------------------------------------------------
     def bfs_search(self, start_pos, goal_pos, walls, grid_size):
         width, height = grid_size
         walls = set(tuple(w) for w in walls)
@@ -147,7 +168,7 @@ class SearchAgent:
             return []
 
         frontier = deque([start])
-        came_from = {start: None}
+        came_from = {start: None}   # also serves as the 'reached' set
 
         while frontier:
             current = frontier.popleft()
@@ -162,13 +183,129 @@ class SearchAgent:
                     continue
                 if neighbor in walls:
                     continue
-                if neighbor in came_from:
+                if neighbor in came_from:  # already reached -> skip (graph search)
                     continue
 
                 came_from[neighbor] = (current, action)
                 frontier.append(neighbor)
 
         return None
+
+    # ------------------------------------------------------------------
+    # Step 1.2: Depth-First Search (LIFO stack)
+    # ------------------------------------------------------------------
+    def dfs_search(self, start_pos, goal_pos, walls, grid_size):
+        width, height = grid_size
+        walls = set(tuple(w) for w in walls)
+        start = tuple(start_pos)
+        goal = tuple(goal_pos)
+
+        if start == goal:
+            return []
+
+        stack = [start]
+        came_from = {start: None}
+        reached = {start}           # explicit reached set for Graph Search
+
+        while stack:
+            current = stack.pop()   # LIFO: deepest node expanded first
+
+            if current == goal:
+                return self._reconstruct_path(came_from, start, goal)
+
+            for action, (dx, dy) in self.ACTIONS.items():
+                neighbor = (current[0] + dx, current[1] + dy)
+
+                if not (0 <= neighbor[0] < width and 0 <= neighbor[1] < height):
+                    continue
+                if neighbor in walls:
+                    continue
+                if neighbor in reached:  # without this check, DFS can cycle forever
+                    continue
+
+                reached.add(neighbor)
+                came_from[neighbor] = (current, action)
+                stack.append(neighbor)
+
+        return None
+
+    # ------------------------------------------------------------------
+    # Step 1.2: Uniform-Cost Search (priority queue ordered by g(n))
+    # ------------------------------------------------------------------
+    def ucs_search(self, start_pos, goal_pos, walls, grid_size):
+        width, height = grid_size
+        walls = set(tuple(w) for w in walls)
+        start = tuple(start_pos)
+        goal = tuple(goal_pos)
+
+        if start == goal:
+            return []
+
+        frontier = [(0, start)]           # (path_cost, state)
+        came_from = {start: None}
+        cost_so_far = {start: 0}          # reached set + best-known cost, combined
+
+        while frontier:
+            cost, current = heapq.heappop(frontier)
+
+            if current == goal:
+                return self._reconstruct_path(came_from, start, goal)
+
+            if cost > cost_so_far.get(current, float('inf')):
+                continue  # a cheaper route to `current` was already processed
+
+            for action, (dx, dy) in self.ACTIONS.items():
+                neighbor = (current[0] + dx, current[1] + dy)
+
+                if not (0 <= neighbor[0] < width and 0 <= neighbor[1] < height):
+                    continue
+                if neighbor in walls:
+                    continue
+
+                new_cost = cost + 1  # every step costs 1 in this grid -> g(n)
+
+                if neighbor not in cost_so_far or new_cost < cost_so_far[neighbor]:
+                    cost_so_far[neighbor] = new_cost
+                    came_from[neighbor] = (current, action)
+                    heapq.heappush(frontier, (new_cost, neighbor))
+
+        return None
+
+    # ------------------------------------------------------------------
+    # Step 1.3: Executing and Comparing Offline Plans
+    # ------------------------------------------------------------------
+    def sense_and_act(self, percept: dict) -> str:
+        if not self.plan:
+            agent_pos = percept.get('agent_pos')
+            grid_size = percept.get('grid_size')
+            walls = percept.get('walls', [])
+            all_food = percept.get('all_food', [])
+
+            # No world model or nothing left to do -> can't plan
+            if agent_pos is None or grid_size is None or not all_food:
+                return 'Up'
+
+            goal = self._closest_food(agent_pos, all_food)
+
+            if self.active_algo == 'DFS':
+                path = self.dfs_search(agent_pos, goal, walls, grid_size)
+            elif self.active_algo == 'UCS':
+                path = self.ucs_search(agent_pos, goal, walls, grid_size)
+            else:  # default: 'BFS'
+                path = self.bfs_search(agent_pos, goal, walls, grid_size)
+
+            self.plan = path if path else []
+
+        if self.plan:
+            return self.plan.pop(0)
+
+        return 'Up'  # fallback: goal was unreachable, nothing to execute
+
+    @staticmethod
+    def _closest_food(agent_pos, all_food):
+        """Picks the nearest food pellet by Manhattan distance to plan towards."""
+        ax, ay = agent_pos
+        return min(all_food, key=lambda f: abs(f[0] - ax) + abs(f[1] - ay))
 
     @staticmethod
     def _reconstruct_path(came_from, start, goal):
