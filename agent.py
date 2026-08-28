@@ -1,6 +1,7 @@
 # agent.py
 import random
 import heapq
+import math
 from collections import deque
 
 
@@ -153,8 +154,21 @@ class SearchAgent:
 
     def __init__(self):
         self.plan = []              # the current offline plan (list of actions)
-        self.active_algo = 'BFS'    # 'BFS' | 'DFS' | 'UCS'
+        self.active_algo = 'BFS'    # 'BFS' | 'DFS' | 'UCS' | 'AStar'
 
+    # ------------------------------------------------------------------
+    # Practical 04 - Step 1.1: Heuristic Functions
+    # ------------------------------------------------------------------
+    def manhattan_distance(self, pos, goal):
+        x1, y1 = pos
+        x2, y2 = goal
+        return abs(x1 - x2) + abs(y1 - y2)
+
+    def euclidean_distance(self, pos, goal):
+        x1, y1 = pos
+        x2, y2 = goal
+        return math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2)
+    
     # ------------------------------------------------------------------
     # Step 1.2: Breadth-First Search (FIFO queue)
     # ------------------------------------------------------------------
@@ -271,6 +285,77 @@ class SearchAgent:
 
         return None
 
+        # ------------------------------------------------------------------
+    # Practical 04 - Step 1.2: A* Search
+    # ------------------------------------------------------------------
+    def astar_search(self, start_pos, goal_pos, walls, grid_size,
+                     heuristic_type='manhattan'):
+
+        width, height = grid_size
+        walls = set(tuple(w) for w in walls)
+
+        start = tuple(start_pos)
+        goal = tuple(goal_pos)
+
+        if start == goal:
+            return []
+
+        # Select the heuristic
+        if heuristic_type == 'euclidean':
+            heuristic = self.euclidean_distance
+        else:
+            heuristic = self.manhattan_distance
+
+        # Priority queue:
+        # (f_cost, g_cost, current_pos, path_taken)
+        frontier = []
+
+        start_h = heuristic(start, goal)
+        heapq.heappush(frontier, (start_h, 0, start, []))
+
+        reached_states = {start}
+
+        while frontier:
+            f_cost, g_cost, current_pos, path_taken = heapq.heappop(frontier)
+
+            if current_pos == goal:
+                return path_taken
+
+            for action, (dx, dy) in self.ACTIONS.items():
+
+                neighbor = (
+                    current_pos[0] + dx,
+                    current_pos[1] + dy
+                )
+
+                # Check boundaries
+                if not (0 <= neighbor[0] < width and
+                        0 <= neighbor[1] < height):
+                    continue
+
+                # Check walls
+                if neighbor in walls:
+                    continue
+
+                # Check whether already reached
+                if neighbor in reached_states:
+                    continue
+
+                new_g = g_cost + 1
+                new_h = heuristic(neighbor, goal)
+                new_f = new_g + new_h
+
+                new_path = path_taken + [action]
+
+                reached_states.add(neighbor)
+
+                heapq.heappush(
+                    frontier,
+                    (new_f, new_g, neighbor, new_path)
+                )
+
+        return None
+
     # ------------------------------------------------------------------
     # Step 1.3: Executing and Comparing Offline Plans
     # ------------------------------------------------------------------
@@ -289,16 +374,30 @@ class SearchAgent:
 
             if self.active_algo == 'DFS':
                 path = self.dfs_search(agent_pos, goal, walls, grid_size)
+
             elif self.active_algo == 'UCS':
                 path = self.ucs_search(agent_pos, goal, walls, grid_size)
-            else:  # default: 'BFS'
+
+            elif self.active_algo == 'AStar':
+                path = self.astar_search(
+                    agent_pos,
+                    goal,
+                    walls,
+                    grid_size,
+                    heuristic_type='manhattan'
+                    )
+
+            else:# default: 'BFS'
                 path = self.bfs_search(agent_pos, goal, walls, grid_size)
 
+            # Store the complete offline plan
             self.plan = path if path else []
 
+        # Execute one action from the plan
         if self.plan:
             return self.plan.pop(0)
 
+        # Fallback if no path exists
         return 'Up'  # fallback: goal was unreachable, nothing to execute
 
     @staticmethod
